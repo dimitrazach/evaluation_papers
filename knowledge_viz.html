@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Empirical Studies — Knowledge Visualization</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highcharts/11.3.0/highcharts.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highcharts/11.3.0/modules/networkgraph.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:     #FEF1E7;
+    --border: rgba(90,102,128,0.2);
+    --muted:  #5a6680;
+    --focus:  #3ecf8e;
+    --tech:   #e05c8a;
+  }
+
+  body {
+    background: var(--bg);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    padding: 14px 28px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+  }
+
+  .header-left { display: flex; flex-direction: column; gap: 6px; }
+
+  h1 {
+    font-size: 15px; font-weight: 500;
+    letter-spacing: -0.02em; color: var(--muted);
+  }
+
+  .controls { display: flex; gap: 8px; align-items: center; }
+
+  select {
+    appearance: auto;
+    background: rgba(90,102,128,0.08);
+    border: 1px solid rgba(90,102,128,0.25);
+    border-radius: 7px;
+    color: var(--muted);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px; font-weight: 500;
+    padding: 7px 14px;
+    width: fit-content;
+    cursor: pointer; outline: none;
+    transition: background 0.15s;
+  }
+
+  select:hover { background: rgba(90,102,128,0.14); }
+
+  .legend { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+
+  .legend-item {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.03em;
+  }
+
+  .legend-dot  { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .legend-line { width: 20px; height: 2px; border-radius: 2px; flex-shrink: 0; }
+
+  #viz-wrap {
+    flex: 1; position: relative;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    height: calc(100vh - 80px);
+  }
+
+  /* Network */
+  #network-container { width: 100%; height: 100%; display: none; }
+  #network-container.active { display: block; }
+
+  /* Chord */
+  #chord-container { display: none; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 500px; }
+  #chord-container.active { display: flex; }
+
+  .highcharts-data-label text { paint-order: stroke fill; }
+
+  /* Info panel (network) */
+  .info-panel {
+    position: absolute; top: 16px; right: 36px;
+    background: rgba(14,20,40,0.95);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 10px; padding: 14px 18px; width: 250px;
+    font-size: 12px; pointer-events: none; opacity: 0;
+    transition: opacity 0.2s; backdrop-filter: blur(8px);
+  }
+  .info-panel.visible { opacity: 1; }
+  .info-panel .node-name { font-size: 14px; font-weight: 500; color: #e8eaf6; margin-bottom: 3px; line-height: 1.3; }
+  .info-panel .node-type { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 10px; }
+  .info-panel .node-type.paper { color: #f0c040; }
+  .info-panel .node-type.focus { color: #3ecf8e; }
+  .info-panel .node-type.tech  { color: #e05c8a; }
+  .info-panel .section-label { color: #5a6680; font-size: 10px; margin: 8px 0 4px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .info-panel .conn-item { padding: 3px 0; color: #c8d4f0; opacity: 0.80; border-bottom: 1px solid rgba(255,255,255,0.07); line-height: 1.4; }
+  .info-panel .conn-item:last-child { border-bottom: none; }
+  .info-panel .method-item { padding: 2px 0; color: #a0b4d0; font-size: 11px; line-height: 1.4; }
+
+  /* Tooltip (chord) */
+  .tooltip {
+    position: fixed;
+    background: rgba(14,20,40,0.95);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 8px; padding: 10px 14px;
+    font-size: 12px; color: #c8d4f0;
+    pointer-events: none; opacity: 0;
+    transition: opacity 0.15s; max-width: 240px;
+    line-height: 1.6; z-index: 10;
+  }
+  .tooltip.visible { opacity: 1; }
+  .tooltip strong { color: #e8eaf6; font-weight: 500; display: block; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <h1>Empirical Studies on Spatial & Semantic Representations</h1>
+    <div class="controls">
+      <select id="viz-select" onchange="onVizChange()">
+        <option value="" disabled selected>Select visualization…</option>
+        <option value="network">Network graph</option>
+        <option value="chord">Chord diagram</option>
+      </select>
+      <select id="dataset-select" onchange="updateViz()" style="display:none;opacity:0;transition:opacity 0.2s;">
+        <option value="" disabled selected>Select evaluation…</option>
+        <option value="spatial">Spatial Evaluation</option>
+        <option value="semantic">Semantic Evaluation</option>
+      </select>
+    </div>
+  </div>
+  <div class="legend" id="legend">
+    <!-- filled dynamically -->
+  </div>
+</header>
+
+<div id="viz-wrap">
+  <div id="network-container" class="active"></div>
+  <div id="chord-container">
+    <svg id="chord-svg"></svg>
+  </div>
+  <div class="info-panel" id="info-panel">
+    <div class="node-name" id="ip-name"></div>
+    <div class="node-type" id="ip-type"></div>
+    <div id="ip-body"></div>
+  </div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+// ── DATA ───────────────────────────────────────────────────────────────────
+const spatialPapers = [
+  { id: 'Schiewe',           focuses: ['visual perception of spatial patterns','choropleth map readability','user interpretation'],   techs: ['choropleth maps'],                                                                                                   methods: ['survey (260 participants)','perceptual bias analysis'] },
+  { id: 'Cybulski',          focuses: ['spatial patterns','temporal trends','user difficulties with animation'],                      techs: ['animated choropleth maps'],                                                                                          methods: ['controlled experiment (18 students)','pattern recognition tasks'] },
+  { id: 'Klettner',          focuses: ['point symbol influence','cartographic communication','map design'],                           techs: ['point symbols','thematic map symbolization'],                                                                        methods: ['survey (116 students)','symbol preference evaluation'] },
+  { id: 'Çöltekin et al.',   focuses: ['usability evaluation','eye tracking','interactive web map interfaces'],                       techs: ['interactive web maps','statistical web mapping interfaces'],                                                         methods: ['eye tracking','usability testing','task-based experiment'] },
+  { id: 'Roth et al.',       focuses: ['user interaction','spatial distributions','overview vs detail scale'],                        techs: ['choropleth maps','dot density maps','proportional symbol maps','tinted isoline maps'],                               methods: ['survey (171 participants)','task-based experiment'] },
+  { id: 'Maclean White',     focuses: ['2D vs 3D comparison','virtual globe effectiveness','spatial symbolization'],                  techs: ['choropleth maps','prismatic maps','virtual globes'],                                                                  methods: ['controlled experiment (52 students)','accuracy & response time','preference questionnaire'] },
+  { id: 'Peña-Araya et al.', focuses: ['spatio-temporal correlations','variable comparison','visualization effectiveness'],           techs: ['Dorling cartograms','proportional symbol maps','bar-chart maps'],                                                     methods: ['task-based experiment (18 participants)','completion time & error rate'] },
+  { id: 'Calvo et al.',      focuses: ['temporal changes','static map effectiveness','map type comparison'],                          techs: ['choropleth maps','tile grid maps','banded choropleth maps','banded tile grid maps'],                                  methods: ['controlled experiment (32 participants)','success rate & completion time'] },
+];
+
+const semanticPapers = [
+  { id: 'Fu et al. (2013)', focuses: ['ontology semantics understanding','usability evaluation','novice users','ontology alignment tasks'], techs: ['indented tree visualizations','graph visualizations'],                                                          methods: ['usability study','task-based experiment','workload evaluation'] },
+  { id: 'Fu et al. (2016)', focuses: ['information search','information processing','eye tracking','ontology comprehension'],              techs: ['indented lists','graph visualizations'],                                                                         methods: ['eye tracking (36 students)','fixation analysis'] },
+  { id: 'Asmat et al.',     focuses: ['usability of ontology editors','visual ontology construction','empirical comparison'],              techs: ['node-link diagrams','hierarchical trees','form-based widgets'],                                                  methods: ['controlled experiment (12 participants)','questionnaire & recall test'] },
+  { id: 'Pohl et al.',      focuses: ['graph layout evaluation','application design suitability','graph readability improvement'],         techs: ['force-directed layouts','hierarchical layouts','orthogonal layouts'],                                            methods: ['task-based experiment (36 students)','eye tracking heatmap'] },
+  { id: 'Fu et al. (2023)', focuses: ['semantic visualization','class mapping creation','pairwise ontology comparison'],                   techs: ['matrix visualizations','link indented lists'],                                                                    methods: ['task-based experiment (73 students)','eye tracking','correctness & completion time'] },
+  { id: 'Burch et al.',     focuses: ['graph interpretation','memorability','user comprehension','readability','relational data exploration'], techs: ['force-directed layouts','node-link diagrams','matrix visualizations','static graph visualizations','animated graph visualizations'], methods: ['systematic literature review (239 papers)'] },
+];
+
+const FOCUS_COLOR = '#3ecf8e';
+const TECH_COLOR  = '#e05c8a';
+const PAPER_COLORS = [
+  '#f0c040','#5b8dee','#f97b4f','#a78bfa',
+  '#34d4c8','#facc15','#60a5fa','#fb923c',
+  '#818cf8','#fbbf24','#38bdf8','#c084fc',
+];
+
+// ── LEGEND ─────────────────────────────────────────────────────────────────
+function setLegend(vizType) {
+  const el = document.getElementById('legend');
+  if (vizType === 'network') {
+    el.innerHTML = `
+      <div class="legend-item"><div class="legend-dot" style="background:#f0c040"></div>Papers</div>
+      <div class="legend-item"><div class="legend-dot" style="background:${FOCUS_COLOR}"></div>Research topic</div>
+      <div class="legend-item"><div class="legend-dot" style="background:${TECH_COLOR}"></div>Visualization technique</div>
+      <div class="legend-item"><div class="legend-line" style="background:rgba(240,192,64,0.5)"></div>→ Topic</div>
+      <div class="legend-item"><div class="legend-line" style="background:rgba(224,92,138,0.5)"></div>→ Technique</div>`;
+  } else {
+    el.innerHTML = `
+      <div class="legend-item">
+        <div style="display:flex;gap:3px;align-items:center">
+          <div class="legend-dot" style="background:#f0c040"></div>
+          <div class="legend-dot" style="background:#5b8dee"></div>
+          <div class="legend-dot" style="background:#f97b4f"></div>
+        </div>Papers
+      </div>
+      <div class="legend-item"><div class="legend-dot" style="background:${FOCUS_COLOR}"></div>Research topic</div>
+      <div class="legend-item"><div class="legend-dot" style="background:${TECH_COLOR}"></div>Visualization technique</div>`;
+  }
+}
+
+// ── NETWORK ────────────────────────────────────────────────────────────────
+let networkChart = null;
+let currentConnectionMap = {};
+
+function buildNetworkData(papersArr) {
+  const techCount = {}, focusCount = {};
+  papersArr.forEach(p => {
+    p.techs.forEach(t   => { techCount[t]  = (techCount[t]  || 0) + 1; });
+    p.focuses.forEach(f => { focusCount[f] = (focusCount[f] || 0) + 1; });
+  });
+
+  const connectionMap = {};
+  papersArr.forEach(p => {
+    connectionMap[p.id] = { type: 'paper', connections: [...p.focuses, ...p.techs], methods: p.methods };
+    p.focuses.forEach(f => { if (!connectionMap[f]) connectionMap[f] = { type: 'focus', connections: [] }; connectionMap[f].connections.push(p.id); });
+    p.techs.forEach(t   => { if (!connectionMap[t]) connectionMap[t] = { type: 'tech',  connections: [] }; connectionMap[t].connections.push(p.id); });
+  });
+
+  const focusSet = new Set(papersArr.flatMap(p => p.focuses));
+  const techSet  = new Set(papersArr.flatMap(p => p.techs));
+
+  function linkWidth(c)    { return 1.5 + (c - 1) * 0.5; }
+  function focusOp(c)      { return Math.min(0.35 + (c - 1) * 0.15, 0.75); }
+  function techOp(c)       { return Math.min(0.40 + (c - 1) * 0.17, 0.82); }
+
+  const hcData = [];
+  papersArr.forEach(p => {
+    p.focuses.forEach(f => hcData.push({ from: p.id, to: f, color: `rgba(240,192,64,${focusOp(focusCount[f])})`,  width: linkWidth(focusCount[f]) }));
+    p.techs.forEach(t   => hcData.push({ from: p.id, to: t, color: `rgba(224,92,138,${techOp(techCount[t])})`,    width: linkWidth(techCount[t])  }));
+  });
+
+  const allNodeIds = [...papersArr.map(p => p.id), ...[...focusSet], ...[...techSet]];
+  const startPos   = { 'Klettner': { plotX: -400, plotY: 50 }, 'Burch et al.': { plotX: 400, plotY: 50 } };
+
+  const nodes = allNodeIds.map(id => {
+    const isPaper = papersArr.some(p => p.id === id);
+    const isFocus = focusSet.has(id);
+    const color   = isPaper ? '#f0c040' : isFocus ? FOCUS_COLOR : TECH_COLOR;
+    return {
+      id, name: id, color,
+      marker: { radius: isPaper ? 20 : 13, fillColor: color, lineColor: 'transparent', lineWidth: 0 },
+      ...(startPos[id] || {}),
+      dataLabels: { style: { fontSize: isPaper ? '12px' : '10px', fontWeight: isPaper ? '500' : '400', color: '#0a0e1a', textOutline: 'none' } }
+    };
+  });
+
+  return { hcData, nodes, connectionMap };
+}
+
+function renderNetwork(papersArr) {
+  const { hcData, nodes, connectionMap } = buildNetworkData(papersArr);
+  currentConnectionMap = connectionMap;
+  if (networkChart) { networkChart.destroy(); networkChart = null; }
+
+  const h = document.getElementById('viz-wrap').offsetHeight;
+  document.getElementById('network-container').style.height = h + 'px';
+
+  networkChart = Highcharts.chart('network-container', {
+    chart: { type: 'networkgraph', backgroundColor: 'transparent', animation: { duration: 800 }, style: { fontFamily: "'DM Sans', sans-serif" } },
+    title: { text: null }, tooltip: { enabled: false }, credits: { enabled: false },
+    plotOptions: {
+      networkgraph: {
+        layoutAlgorithm: { enableSimulation: true, integration: 'verlet', linkLength: 100, gravitationalConstant: 0.02, friction: -0.92 },
+        link: { color: 'rgba(255,255,255,0.08)', width: 1 },
+        point: {
+          events: {
+            mouseOver() {
+              const info = currentConnectionMap[this.id];
+              if (!info) return;
+              document.getElementById('ip-name').textContent = this.id;
+              const t = document.getElementById('ip-type');
+              t.textContent = info.type === 'paper' ? 'Paper' : info.type === 'focus' ? 'Research topic' : 'Visualization technique';
+              t.className = 'node-type ' + info.type;
+              let html = `<div class="section-label">Connected to</div>`;
+              html += info.connections.slice(0, 6).map(x => `<div class="conn-item">${x}</div>`).join('');
+              if (info.connections.length > 6) html += `<div class="conn-item" style="opacity:.4">+${info.connections.length - 6} more</div>`;
+              if (info.type === 'paper' && info.methods?.length) {
+                html += `<div class="section-label" style="margin-top:10px">Evaluation method</div>`;
+                html += info.methods.map(m => `<div class="method-item">· ${m}</div>`).join('');
+              }
+              document.getElementById('ip-body').innerHTML = html;
+              document.getElementById('info-panel').classList.add('visible');
+            },
+            mouseOut() { document.getElementById('info-panel').classList.remove('visible'); }
+          }
+        }
+      }
+    },
+    series: [{ type: 'networkgraph', dataLabels: { enabled: true, linkFormat: '', allowOverlap: true, padding: 4 }, data: hcData, nodes }]
+  });
+}
+
+// ── CHORD ──────────────────────────────────────────────────────────────────
+function renderChord(papersArr) {
+  const paperColorMap = Object.fromEntries(papersArr.map((p, i) => [p.id, PAPER_COLORS[i % PAPER_COLORS.length]]));
+  const svg = d3.select('#chord-svg');
+  svg.selectAll('*').remove();
+
+  const headerH = document.querySelector('header').offsetHeight;
+  const W = window.innerWidth - 40;
+  const H = window.innerHeight - headerH - 20;
+  const R = Math.min(W, H) / 2 - 140;
+
+  svg.attr('width', W).attr('height', H);
+  const g = svg.append('g').attr('transform', `translate(${W/2},${H/2})`);
+
+  const focusSet = [...new Set(papersArr.flatMap(p => p.focuses))];
+  const techSet  = [...new Set(papersArr.flatMap(p => p.techs))];
+  const allNodes = [
+    ...papersArr.map(p => ({ id: p.id, type: 'paper' })),
+    ...focusSet.map(f  => ({ id: f,    type: 'focus'  })),
+    ...techSet.map(t   => ({ id: t,    type: 'tech'   })),
+  ];
+
+  const n = allNodes.length;
+  const idx = Object.fromEntries(allNodes.map((d, i) => [d.id, i]));
+  const matrix = Array.from({ length: n }, () => new Array(n).fill(0));
+  papersArr.forEach(p => {
+    const pi = idx[p.id];
+    p.focuses.forEach(f => { matrix[pi][idx[f]] = 1; matrix[idx[f]][pi] = 1; });
+    p.techs.forEach(t   => { matrix[pi][idx[t]] = 1; matrix[idx[t]][pi] = 1; });
+  });
+
+  const chord   = d3.chord().padAngle(0.04).sortSubgroups(d3.descending)(matrix);
+  const arc     = d3.arc().innerRadius(R).outerRadius(R + 18);
+  const ribbon  = d3.ribbon().radius(R - 1);
+  const tooltip = document.getElementById('tooltip');
+
+  function arcColor(node) {
+    if (node.type === 'paper') return paperColorMap[node.id] || '#f0c040';
+    return node.type === 'focus' ? FOCUS_COLOR : TECH_COLOR;
+  }
+
+  // Ribbons
+  g.append('g').selectAll('path')
+    .data(chord).join('path')
+    .attr('d', ribbon)
+    .attr('fill', d => {
+      const src = allNodes[d.source.index], tgt = allNodes[d.target.index];
+      const paper = src.type === 'paper' ? src : tgt.type === 'paper' ? tgt : null;
+      return paper ? paperColorMap[paper.id] || '#f0c040' : FOCUS_COLOR;
+    })
+    .attr('opacity', 0.22).attr('stroke', 'none')
+    .on('mouseover', function(event, d) {
+      const src = allNodes[d.source.index], tgt = allNodes[d.target.index];
+      tooltip.innerHTML = `<strong>${src.id}</strong>↔ ${tgt.id}`;
+      tooltip.classList.add('visible');
+      d3.select(this).attr('opacity', 0.65);
+    })
+    .on('mousemove', e => { tooltip.style.left = (e.clientX+14)+'px'; tooltip.style.top = (e.clientY-10)+'px'; })
+    .on('mouseout', function() { tooltip.classList.remove('visible'); d3.select(this).attr('opacity', 0.22); });
+
+  // Arcs
+  const group = g.append('g').selectAll('g').data(chord.groups).join('g');
+
+  group.append('path')
+    .attr('d', arc)
+    .attr('fill', d => arcColor(allNodes[d.index]))
+    .attr('opacity', 0.9).attr('stroke', 'none').style('cursor', 'pointer')
+    .on('mouseover', function(event, d) {
+      const node = allNodes[d.index];
+      g.selectAll('path').filter(r => r?.source !== undefined && (r.source.index === d.index || r.target.index === d.index)).attr('opacity', 0.75);
+      const connected = [...new Set(papersArr.flatMap(p => {
+        if (p.id === node.id) return [...p.focuses, ...p.techs];
+        if (p.focuses.includes(node.id) || p.techs.includes(node.id)) return [p.id];
+        return [];
+      }))];
+      tooltip.innerHTML = `<strong>${node.id}</strong>${connected.slice(0,6).map(x=>`<span style="display:block;opacity:.8;font-size:11px">· ${x}</span>`).join('')}${connected.length>6?`<span style="opacity:.4;font-size:11px">+${connected.length-6} more</span>`:''}`;
+      tooltip.classList.add('visible');
+      tooltip.style.left = (event.clientX+14)+'px'; tooltip.style.top = (event.clientY-10)+'px';
+    })
+    .on('mousemove', e => { tooltip.style.left=(e.clientX+14)+'px'; tooltip.style.top=(e.clientY-10)+'px'; })
+    .on('mouseout', function() {
+      g.selectAll('path').filter(r => r?.source !== undefined).attr('opacity', 0.22);
+      tooltip.classList.remove('visible');
+    });
+
+  // Labels
+  group.append('text')
+    .each(d => { d.angle = (d.startAngle + d.endAngle) / 2; })
+    .attr('dy', '0.35em')
+    .attr('transform', d => `rotate(${d.angle*180/Math.PI-90}) translate(${R+26}) ${d.angle>Math.PI?'rotate(180)':''}`)
+    .attr('text-anchor', d => d.angle > Math.PI ? 'end' : 'start')
+    .attr('font-size', d => allNodes[d.index].type === 'paper' ? 12 : 10)
+    .attr('font-weight', d => allNodes[d.index].type === 'paper' ? 500 : 400)
+    .attr('fill', d => arcColor(allNodes[d.index]))
+    .attr('font-family', 'DM Sans, sans-serif')
+    .text(d => { const l = allNodes[d.index].id; return l.length > 22 ? l.slice(0,20)+'…' : l; });
+}
+
+// ── CONTROLLER ─────────────────────────────────────────────────────────────
+function updateViz() {
+  const viz     = document.getElementById('viz-select').value;
+  const dataset = document.getElementById('dataset-select').value;
+  if (!viz || !dataset || dataset === '') return;
+
+  const papers = dataset === 'spatial' ? spatialPapers : semanticPapers;
+
+  document.getElementById('info-panel').classList.remove('visible');
+  document.getElementById('tooltip').classList.remove('visible');
+  setLegend(viz);
+
+  if (viz === 'network') {
+    document.getElementById('network-container').classList.add('active');
+    document.getElementById('chord-container').classList.remove('active');
+    renderNetwork(papers);
+  } else {
+    document.getElementById('network-container').classList.remove('active');
+    if (networkChart) { networkChart.destroy(); networkChart = null; }
+    const cc = document.getElementById('chord-container');
+    cc.classList.add('active');
+    // wait for DOM to update before measuring
+    setTimeout(() => renderChord(papers), 80);
+  }
+}
+
+function onVizChange() {
+  const viz = document.getElementById('viz-select').value;
+  if (!viz) return;
+
+  // reset dataset dropdown
+  const ds = document.getElementById('dataset-select');
+  ds.value = '';
+  ds.style.display = '';
+  requestAnimationFrame(() => { ds.style.opacity = '1'; });
+
+  // clear chart area
+  document.getElementById('network-container').classList.remove('active');
+  document.getElementById('chord-container').classList.remove('active');
+  if (networkChart) { networkChart.destroy(); networkChart = null; }
+  d3.select('#chord-svg').selectAll('*').remove();
+
+  // auto-open evaluation dropdown
+  setTimeout(() => { ds.focus(); try { ds.showPicker(); } catch(e) {} }, 120);
+}
+
+window.addEventListener('resize', () => {
+  const viz = document.getElementById('viz-select').value;
+  if (viz === 'chord') {
+    const dataset = document.getElementById('dataset-select').value;
+    if (dataset) renderChord(dataset === 'spatial' ? spatialPapers : semanticPapers);
+  }
+});
+</script>
+</body>
+</html>
